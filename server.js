@@ -27,7 +27,10 @@ async function buildRepo(repo, fetch, statusAll) {
       getPullRequests(repo, cfg.bitbucket).catch((e) => ({ __error: e.message })),
     ]);
     const prError = prs?.__error;
-    const branches = scan.branches.map((b) => {
+    // trackFrom (YYYY-MM-DD, local time): hide branches whose last commit is older.
+    const trackFrom = repo.trackFrom ?? cfg.trackFrom;
+    const since = trackFrom ? new Date(`${trackFrom}T00:00:00`) : null;
+    const branches = scan.branches.filter((b) => !since || new Date(b.lastCommit.date) >= since).map((b) => {
       const st = statusAll[repo.name]?.[b.name] || {};
       const tasks = readTasks(repo.name, b.name);
       const pr = prError ? null : prs?.[b.name] || null;
