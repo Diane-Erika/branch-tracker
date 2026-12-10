@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Branch Tracker</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e6e5e0; --accent: #3b5bdb;
+    --s-new: #868e96; --s-in_progress: #3b5bdb; --s-waiting_backend: #d97706; --s-blocked: #dc2626;
+    --s-in_review: #7c3aed; --s-done: #15803d; --s-merged: #15803d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1e1e1c; --text: #ecebe6; --muted: #9b9a94; --line: #2f2f2c; --accent: #7b93ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .spacer { flex: 1; }
+  .muted { color: var(--muted); }
+  button, select, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  .tabs { display: flex; gap: 4px; padding: 12px 24px 0; border-bottom: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
+  .tab { border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; background: none; white-space: nowrap; color: var(--muted); }
+  .tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab .count { margin-left: 6px; font-size: 12px; padding: 1px 6px; border-radius: 10px; background: var(--line); color: var(--text); }
+  .tab .warn { background: var(--s-waiting_backend); color: #fff; }
+  main { padding: 20px 24px 48px; max-width: 1280px; }
+  .summary { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); cursor: pointer; font-size: 13px; }
+  .chip.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar input { flex: 0 1 260px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+  tr.row { cursor: pointer; }
+  tr.row:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+  .branch { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 600; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 8px; border-radius: 999px; font-weight: 500; white-space: nowrap; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); margin-left: 6px; }
+  .bar { width: 110px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px; }
+  .bar > div { height: 100%; background: var(--accent); }
+  select.status { padding: 2px 6px; font-size: 12px; }
+  .detail td { background: var(--bg); }
+  .detail ul { margin: 0; padding-left: 0; list-style: none; columns: 2; }
+  .detail li { padding: 2px 0; }
+  .detail .done { color: var(--muted); text-decoration: line-through; }
+  .note-input { width: 100%; max-width: 520px; margin-top: 8px; }
+  .err { padding: 12px; border: 1px solid var(--s-blocked); border-radius: 8px; color: var(--s-blocked); background: var(--panel); margin-bottom: 12px; white-space: pre-wrap; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Branch Tracker</h1>
+  <span class="muted" id="updated"></span>
+  <span class="spacer"></span>
+  <button id="refresh">Refresh</button>
+  <button id="fetch" title="git fetch --prune on every repo, then refresh">Fetch &amp; refresh</button>
+</header>
+<nav class="tabs" id="tabs"></nav>
+<main id="main"><div class="empty">Loading…</div></main>
+
+<script>
+const LABELS = { new: 'New', in_progress: 'In progress', waiting_backend: 'Waiting for backend', blocked: 'Blocked', in_review: 'In review', done: 'Done', merged: 'Merged' };
+const state = { data: null, tab: localStorage.getItem('bt.tab') || null, filter: localStorage.getItem('bt.filter') || 'active', q: '', open: new Set() };
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = (iso) => {
+  if (!iso) return '';
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return 'just now';
+  for (const [n, u] of [[86400 * 30, 'mo'], [86400, 'd'], [3600, 'h'], [60, 'm']]) if (s >= n) return Math.floor(s / n) + u + ' ago';
+};
+const color = (k) => `var(--s-${k})`;
+const badge = (k, extra = '') => `<span class="badge" style="background:color-mix(in srgb, ${color(k)} 14%, transparent);color:${color(k)}"><span class="dot" style="background:${color(k)}"></span>${LABELS[k]}${extra}</span>`;
+const effective = (b) => (b.merged ? 'merged' : b.status);
+
+async function load(fetchRemote = false) {
+  document.getElementById('updated').textContent = fetchRemote ? 'Fetching…' : 'Loading…';
+  const res = await fetch('/api/data' + (fetchRemote ? '?fetch=1' : ''));
+  state.data = await res.json();
+  if (!state.data.repos.some((r) => r.name === state.tab)) state.tab = state.data.repos[0]?.name;
+  render();
+}
+
+async function saveStatus(repo, branch, patch) {
+  await fetch('/api/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo, branch, ...patch }) });
+  await load();
+}
+
+function renderTabs() {
+  document.getElementById('tabs').innerHTML = state.data.repos.map((r) => {
+    const active = r.branches.filter((b) => !b.merged);
+    const waiting = active.filter((b) => b.status === 'waiting_backend').length;
+    return `<button class="tab ${r.name === state.tab ? 'active' : ''}" data-tab="${esc(r.name)}">${esc(r.name)}
+      <span class="count">${active.length}</span>${waiting ? `<span class="count warn" title="waiting for backend">${waiting}</span>` : ''}</button>`;
+  }).join('');
+}
+
+function renderRepo(repo) {
+  if (repo.error) return `<div class="err"><b>${esc(repo.name)}</b> (${esc(repo.path)})\n${esc(repo.error)}</div>`;
+  const counts = {};
+  repo.branches.forEach((b) => (counts[effective(b)] = (counts[effective(b)] || 0) + 1));
+  const staleCount = repo.branches.filter((b) => b.stale).length;
+
+  let rows = repo.branches.filter((b) => {
+    const k = effective(b);
+    if (state.filter === 'active' && k === 'merged') return false;
+    if (state.filter === 'stale' && !b.stale) return false;
+    if (!['active', 'all', 'stale'].includes(state.filter) && k !== state.filter) return false;
+    return !state.q || b.name.toLowerCase().includes(state.q) || (b.note || '').toLowerCase().includes(state.q);
+  });
+
+  const chip = (key, label, n, dot) => `<span class="chip ${state.filter === key ? 'on' : ''}" data-filter="${key}">${dot ? `<span class="dot" style="background:${dot}"></span>` : ''}${label} <b>${n}</b></span>`;
+  const activeN = repo.branches.filter((b) => !b.merged).length;
+
+  return `
+    <div class="summary">
+      ${chip('active', 'Active', activeN)}
+      ${['new', 'in_progress', 'waiting_backend', 'blocked', 'in_review', 'done', 'merged'].filter((k) => counts[k]).map((k) => chip(k, LABELS[k], counts[k], color(k))).join('')}
+      ${staleCount ? chip('stale', 'Stale', staleCount, 'var(--muted)') : ''}
+      ${chip('all', 'All', repo.branches.length)}
+    </div>
+    <div class="toolbar">
+      <input id="q" placeholder="Filter branches or notes…" value="${esc(state.q)}">
+      <span class="muted">base: <code>${esc(repo.base)}</code> · on <code>${esc(repo.current)}</code></span>
+      ${repo.prError ? `<span class="muted" title="${esc(repo.prError)}">· Bitbucket PRs unavailable</span>` : ''}
+    </div>
+    ${rows.length ? `<table>
+      <thead><tr><th>Branch</th><th>Status</th><th>Progress</th><th>vs ${esc(repo.base)}</th><th>Pull request</th><th>Last commit</th></tr></thead>
+      <tbody>${rows.map((b) => renderRow(repo, b)).join('')}</tbody>
+    </table>` : `<div class="empty">No branches match.</div>`}`;
+}
+
+function renderRow(repo, b) {
+  const key = repo.name + '::' + b.name;
+  const open = state.open.has(key);
+  const p = b.progress;
+  const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+  const statusCell = b.merged
+    ? badge('merged', b.mergedVia === 'pr' ? ' (PR)' : '')
+    : `<select class="status" data-repo="${esc(repo.name)}" data-branch="${esc(b.name)}" style="color:${color(b.status)};border-color:${color(b.status)}">
+        ${state.data.statuses.map((s) => `<option value="${s}" ${s === b.status ? 'selected' : ''}>${LABELS[s]}</option>`).join('')}
+       </select>`;
+  const pr = b.pr ? `<a href="${esc(b.pr.url)}" target="_blank" onclick="event.stopPropagation()">#${b.pr.id}</a> <span class="tag">${esc(b.pr.state.toLowerCase())}</span>` : '<span class="muted">—</span>';
+
+  return `<tr class="row" data-key="${esc(key)}">
+      <td><div class="branch">${esc(b.name)}${b.name === repo.current ? '<span class="tag">checked out</span>' : ''}${b.stale ? '<span class="tag">stale</span>' : ''}</div>
+          <div class="sub">${esc(b.note) || '&nbsp;'}</div></td>
+      <td onclick="event.stopPropagation()">${statusCell}${b.updated ? `<div class="sub">${ago(b.updated)}</div>` : ''}</td>
+      <td>${p.total ? `${p.done}/${p.total} <span class="muted">(${pct}%)</span><div class="bar"><div style="width:${pct}%"></div></div>` : '<span class="muted">no tasks</span>'}</td>
+      <td>${b.noCommits ? '<span class="muted">no commits yet</span>' : `<span title="ahead">↑${b.ahead}</span> <span class="muted" title="behind">↓${b.behind}</span>`}</td>
+      <td>${pr}</td>
+      <td>${ago(b.lastCommit.date)}<div class="sub" title="${esc(b.lastCommit.subject)}">${esc(b.lastCommit.subject)}</div></td>
+    </tr>
+    ${open ? `<tr class="detail"><td colspan="6">
+      ${b.tasks.length ? `<ul>${b.tasks.map((t) => `<li class="${t.done ? 'done' : ''}">${t.done ? '☑' : '☐'} ${esc(t.text)}</li>`).join('')}</ul>` : '<span class="muted">No tasks yet. In the repo run <code>bt task add "…"</code>, or let Claude Code add them.</span>'}
+      <div><input class="note-input" data-repo="${esc(repo.name)}" data-branch="${esc(b.name)}" placeholder="Note (press Enter to save)" value="${esc(b.note)}"></div>
+    </td></tr>` : ''}`;
+}
+
+function render() {
+  renderTabs();
+  const repo = state.data.repos.find((r) => r.name === state.tab);
+  document.getElementById('main').innerHTML = repo ? renderRepo(repo) : '<div class="empty">No repos configured. Edit ~/.branch-tracker/config.json</div>';
+  document.getElementById('updated').textContent = 'updated ' + new Date(state.data.generatedAt).toLocaleTimeString();
+}
+
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-tab]');
+  if (tab) { state.tab = tab.dataset.tab; localStorage.setItem('bt.tab', state.tab); return render(); }
+  const chip = e.target.closest('[data-filter]');
+  if (chip) { state.filter = chip.dataset.filter; localStorage.setItem('bt.filter', state.filter); return render(); }
+  const row = e.target.closest('tr.row');
+  if (row) { const k = row.dataset.key; state.open.has(k) ? state.open.delete(k) : state.open.add(k); render(); }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.matches('select.status')) saveStatus(e.target.dataset.repo, e.target.dataset.branch, { status: e.target.value });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('.note-input')) saveStatus(e.target.dataset.repo, e.target.dataset.branch, { note: e.target.value });
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'q') {
+    state.q = e.target.value.toLowerCase();
+    const pos = e.target.selectionStart; render();
+    const q = document.getElementById('q'); q.focus(); q.setSelectionRange(pos, pos);
+  }
+});
+document.getElementById('refresh').onclick = () => load();
+document.getElementById('fetch').onclick = () => load(true);
+setInterval(() => document.visibilityState === 'visible' && load(), 30000);
+load();
+</script>
+</body>
+</html>

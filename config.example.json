@@ -1,0 +1,24 @@
+{
+  "port": 4321,
+  "baseBranch": "develop",
+  "staleDays": 14,
+  "ignoreBranches": ["main", "master", "develop", "staging"],
+  "backendHandoffPatterns": ["docs/backend/.*\\.md$", "backend-request.*\\.md$"],
+  "bitbucket": {
+    "email": "you@company.com",
+    "tokenEnv": "BITBUCKET_TOKEN"
+  },
+  "repos": [
+    {
+      "name": "downlodr",
+      "path": "~/code/downlodr",
+      "bitbucket": { "workspace": "your-workspace", "slug": "downlodr" }
+    },
+    {
+      "name": "v4",
+      "path": "~/code/v4",
+      "baseBranch": "develop",
+      "bitbucket": { "workspace": "your-workspace", "slug": "v4-dashboard" }
+    }
+  ]
+}
