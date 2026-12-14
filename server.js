@@ -22,15 +22,15 @@ const staleMs = (cfg.staleDays ?? 14) * 864e5;
 async function buildRepo(repo, fetch, statusAll) {
   try {
     if (!fs.existsSync(repo.path)) throw new Error(`Folder not found: ${repo.path}`);
+    // trackFrom (YYYY-MM-DD, local time): branches whose last commit is older are skipped during the scan.
+    const trackFrom = repo.trackFrom ?? cfg.trackFrom;
+    const since = trackFrom ? new Date(`${trackFrom}T00:00:00`) : null;
     const [scan, prs] = await Promise.all([
-      scanRepo(repo, { baseBranch: cfg.baseBranch || 'develop', ignore, fetch }),
+      scanRepo(repo, { baseBranch: cfg.baseBranch || 'develop', ignore, fetch, since }),
       getPullRequests(repo, cfg.bitbucket).catch((e) => ({ __error: e.message })),
     ]);
     const prError = prs?.__error;
-    // trackFrom (YYYY-MM-DD, local time): hide branches whose last commit is older.
-    const trackFrom = repo.trackFrom ?? cfg.trackFrom;
-    const since = trackFrom ? new Date(`${trackFrom}T00:00:00`) : null;
-    const branches = scan.branches.filter((b) => !since || new Date(b.lastCommit.date) >= since).map((b) => {
+    const branches = scan.branches.map((b) => {
       const st = statusAll[repo.name]?.[b.name] || {};
       const tasks = readTasks(repo.name, b.name);
       const pr = prError ? null : prs?.[b.name] || null;
