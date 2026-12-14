@@ -7,8 +7,10 @@
 <style>
   :root {
     --bg: #f7f7f5; --panel: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e6e5e0; --accent: #3b5bdb;
-    --s-new: #868e96; --s-in_progress: #3b5bdb; --s-waiting_backend: #d97706; --s-blocked: #dc2626;
-    --s-in_review: #7c3aed; --s-done: #15803d; --s-merged: #15803d;
+    --s-in_progress: #3b5bdb; --s-waiting_backend: #d97706; --s-blocked: #dc2626;
+    --s-done: #65a30d; --s-merged: #0d9488;
+    --s-todo: #64748b; --s-committed: #0284c7; --s-deployed: #15803d;
+    --s-merged_staging: #7c3aed; --s-deployed_staging: #c026d3;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #151514; --panel: #1e1e1c; --text: #ecebe6; --muted: #9b9a94; --line: #2f2f2c; --accent: #7b93ff; }
@@ -46,11 +48,37 @@
   .bar { width: 110px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px; }
   .bar > div { height: 100%; background: var(--accent); }
   select.status { padding: 2px 6px; font-size: 12px; }
-  .detail td { background: var(--bg); }
-  .detail ul { margin: 0; padding-left: 0; list-style: none; columns: 2; }
-  .detail li { padding: 2px 0; }
-  .detail .done { color: var(--muted); text-decoration: line-through; }
-  .note-input { width: 100%; max-width: 520px; margin-top: 8px; }
+  .branch-link { color: var(--text); }
+  tr.row:hover .branch-link { color: var(--accent); text-decoration: underline; }
+  .note-input { display: block; width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; resize: vertical; min-height: 90px; }
+  .note-input:focus { outline: none; border-color: var(--accent); }
+  .note-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  /* Branch details page */
+  .back { display: inline-block; margin-bottom: 12px; color: var(--muted); }
+  .d-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .d-head h2 { margin: 0; font-size: 20px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
+  .card .v { font-size: 16px; font-weight: 600; }
+  .section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+  .section h3 { margin: 0 0 10px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .tasks { margin: 0; padding: 0; list-style: none; }
+  .tasks li { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
+  .tasks label { flex: 1; min-width: 0; overflow-wrap: anywhere; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+  .task-remove { border: none; background: none; padding: 0 6px; color: var(--muted); }
+  .task-remove:hover { color: var(--s-blocked); }
+  .task-add { display: flex; gap: 8px; margin-bottom: 14px; }
+  .task-add input { flex: 1; min-width: 0; }
+  .task-error { color: var(--s-blocked); margin-bottom: 10px; }
+  .tasks input { margin-top: 3px; padding: 0; }
+  .tasks .done span { color: var(--muted); text-decoration: line-through; }
+  .commits { margin: 0; padding: 0; list-style: none; }
+  .commits li { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .commits li:last-child { border-bottom: none; }
+  .commits code { color: var(--muted); }
+  .commits .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .err { padding: 12px; border: 1px solid var(--s-blocked); border-radius: 8px; color: var(--s-blocked); background: var(--panel); margin-bottom: 12px; white-space: pre-wrap; }
   .empty { padding: 40px; text-align: center; color: var(--muted); }
   a { color: var(--accent); text-decoration: none; }
@@ -69,8 +97,17 @@
 <main id="main"><div class="empty">Loading…</div></main>
 
 <script>
-const LABELS = { new: 'New', in_progress: 'In progress', waiting_backend: 'Waiting for backend', blocked: 'Blocked', in_review: 'In review', done: 'Done', merged: 'Merged' };
-const state = { data: null, tab: localStorage.getItem('bt.tab') || null, filter: localStorage.getItem('bt.filter') || 'active', q: '', open: new Set() };
+const LABELS = { todo: 'To do', in_progress: 'In progress', committed: 'Committed', waiting_backend: 'Waiting for backend', merged: 'Merged', merged_staging: 'Merged to staging', deployed_staging: 'Deployed in staging', done: 'Done', deployed: 'Deployed' };
+const FINISHED = ['deployed'];
+const isActive = (b) => !FINISHED.includes(b.status);
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const state = { data: null, tab: store.get('bt.tab'), filter: store.get('bt.filter') || 'active', q: '', commits: {} };
+// Details page lives at #/<repo>/<branch> so Back/refresh and links work.
+const detailHash = (repo, branch) => '#/' + encodeURIComponent(repo) + '/' + encodeURIComponent(branch);
+const route = () => {
+  const m = location.hash.match(/^#\/([^/]+)\/(.+)$/);
+  return m ? { repo: decodeURIComponent(m[1]), branch: decodeURIComponent(m[2]) } : null;
+};
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ago = (iso) => {
@@ -81,7 +118,11 @@ const ago = (iso) => {
 };
 const color = (k) => `var(--s-${k})`;
 const badge = (k, extra = '') => `<span class="badge" style="background:color-mix(in srgb, ${color(k)} 14%, transparent);color:${color(k)}"><span class="dot" style="background:${color(k)}"></span>${LABELS[k]}${extra}</span>`;
-const effective = (b) => (b.merged ? 'merged' : b.status);
+const effective = (b) => b.status;
+// Status dropdown; shows a small tag when git/Bitbucket detected the merge.
+const statusSelect = (repo, b) => `<select class="status" data-repo="${esc(repo.name)}" data-branch="${esc(b.name)}" style="color:${color(b.status)};border-color:${color(b.status)}">
+    ${state.data.statuses.map((s) => `<option value="${s}" ${s === b.status ? 'selected' : ''}>${LABELS[s]}</option>`).join('')}
+  </select>${b.merged ? `<span class="tag" title="merge detected automatically">${b.mergedVia === 'pr' ? 'merged via PR' : 'merged in git'}</span>` : ''}${b.stagingTag ? `<span class="tag" title="first staging tag that includes this branch">${esc(b.stagingTag)}</span>` : b.stagingMerged ? '<span class="tag" title="detected in the staging branch">in staging</span>' : ''}`;
 
 async function load(fetchRemote = false) {
   document.getElementById('updated').textContent = fetchRemote ? 'Fetching…' : 'Loading…';
@@ -96,9 +137,29 @@ async function saveStatus(repo, branch, patch) {
   await load();
 }
 
+// Add, toggle or remove a task on the open branch, then redraw without rescanning the repos.
+async function changeTask(change) {
+  const r = route();
+  let ok = false;
+  try {
+    const res = await fetch('/api/task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...r, ...change }) });
+    const body = await res.json();
+    ok = res.ok;
+    state.taskError = ok ? '' : body.error;
+    const b = state.data.repos.find((x) => x.name === r.repo)?.branches.find((x) => x.name === r.branch);
+    if (b && body.tasks) { b.tasks = body.tasks; b.progress = body.progress; }
+  } catch { state.taskError = 'Could not save. Is the server running?'; }
+  render();
+  return ok;
+}
+const taskAt = (index) => {
+  const r = route();
+  return state.data.repos.find((x) => x.name === r.repo).branches.find((x) => x.name === r.branch).tasks[index];
+};
+
 function renderTabs() {
   document.getElementById('tabs').innerHTML = state.data.repos.map((r) => {
-    const active = r.branches.filter((b) => !b.merged);
+    const active = r.branches.filter(isActive);
     const waiting = active.filter((b) => b.status === 'waiting_backend').length;
     return `<button class="tab ${r.name === state.tab ? 'active' : ''}" data-tab="${esc(r.name)}">${esc(r.name)}
       <span class="count">${active.length}</span>${waiting ? `<span class="count warn" title="waiting for backend">${waiting}</span>` : ''}</button>`;
@@ -113,19 +174,19 @@ function renderRepo(repo) {
 
   let rows = repo.branches.filter((b) => {
     const k = effective(b);
-    if (state.filter === 'active' && k === 'merged') return false;
+    if (state.filter === 'active' && !isActive(b)) return false;
     if (state.filter === 'stale' && !b.stale) return false;
     if (!['active', 'all', 'stale'].includes(state.filter) && k !== state.filter) return false;
     return !state.q || b.name.toLowerCase().includes(state.q) || (b.note || '').toLowerCase().includes(state.q);
   });
 
   const chip = (key, label, n, dot) => `<span class="chip ${state.filter === key ? 'on' : ''}" data-filter="${key}">${dot ? `<span class="dot" style="background:${dot}"></span>` : ''}${label} <b>${n}</b></span>`;
-  const activeN = repo.branches.filter((b) => !b.merged).length;
+  const activeN = repo.branches.filter(isActive).length;
 
   return `
     <div class="summary">
       ${chip('active', 'Active', activeN)}
-      ${['new', 'in_progress', 'waiting_backend', 'blocked', 'in_review', 'done', 'merged'].filter((k) => counts[k]).map((k) => chip(k, LABELS[k], counts[k], color(k))).join('')}
+      ${Object.keys(LABELS).filter((k) => counts[k]).map((k) => chip(k, LABELS[k], counts[k], color(k))).join('')}
       ${staleCount ? chip('stale', 'Stale', staleCount, 'var(--muted)') : ''}
       ${chip('all', 'All', repo.branches.length)}
     </div>
@@ -141,52 +202,160 @@ function renderRepo(repo) {
 }
 
 function renderRow(repo, b) {
-  const key = repo.name + '::' + b.name;
-  const open = state.open.has(key);
   const p = b.progress;
   const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
-  const statusCell = b.merged
-    ? badge('merged', b.mergedVia === 'pr' ? ' (PR)' : '')
-    : `<select class="status" data-repo="${esc(repo.name)}" data-branch="${esc(b.name)}" style="color:${color(b.status)};border-color:${color(b.status)}">
-        ${state.data.statuses.map((s) => `<option value="${s}" ${s === b.status ? 'selected' : ''}>${LABELS[s]}</option>`).join('')}
-       </select>`;
+  const statusCell = statusSelect(repo, b);
   const pr = b.pr ? `<a href="${esc(b.pr.url)}" target="_blank" onclick="event.stopPropagation()">#${b.pr.id}</a> <span class="tag">${esc(b.pr.state.toLowerCase())}</span>` : '<span class="muted">—</span>';
 
-  return `<tr class="row" data-key="${esc(key)}">
-      <td><div class="branch">${esc(b.name)}${b.name === repo.current ? '<span class="tag">checked out</span>' : ''}${b.stale ? '<span class="tag">stale</span>' : ''}</div>
+  return `<tr class="row" data-href="${esc(detailHash(repo.name, b.name))}">
+      <td><div class="branch"><a class="branch-link" href="${esc(detailHash(repo.name, b.name))}">${esc(b.name)}</a>${b.name === repo.current ? '<span class="tag">checked out</span>' : ''}${b.stale ? '<span class="tag">stale</span>' : ''}</div>
           <div class="sub">${esc(b.note) || '&nbsp;'}</div></td>
       <td onclick="event.stopPropagation()">${statusCell}${b.updated ? `<div class="sub">${ago(b.updated)}</div>` : ''}</td>
       <td>${p.total ? `${p.done}/${p.total} <span class="muted">(${pct}%)</span><div class="bar"><div style="width:${pct}%"></div></div>` : '<span class="muted">no tasks</span>'}</td>
       <td>${b.noCommits ? '<span class="muted">no commits yet</span>' : `<span title="ahead">↑${b.ahead}</span> <span class="muted" title="behind">↓${b.behind}</span>`}</td>
       <td>${pr}</td>
       <td>${ago(b.lastCommit.date)}<div class="sub" title="${esc(b.lastCommit.subject)}">${esc(b.lastCommit.subject)}</div></td>
-    </tr>
-    ${open ? `<tr class="detail"><td colspan="6">
-      ${b.tasks.length ? `<ul>${b.tasks.map((t) => `<li class="${t.done ? 'done' : ''}">${t.done ? '☑' : '☐'} ${esc(t.text)}</li>`).join('')}</ul>` : '<span class="muted">No tasks yet. In the repo run <code>bt task add "…"</code>, or let Claude Code add them.</span>'}
-      <div><input class="note-input" data-repo="${esc(repo.name)}" data-branch="${esc(b.name)}" placeholder="Note (press Enter to save)" value="${esc(b.note)}"></div>
-    </td></tr>` : ''}`;
+    </tr>`;
+}
+
+function renderDetail(repo, b) {
+  const p = b.progress;
+  const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+  const status = statusSelect(repo, b);
+  const taskItem = (t, i) => `<li class="${t.done ? 'done' : ''}"><label>
+      <input type="checkbox" class="task-toggle" data-index="${i}" ${t.done ? 'checked' : ''}>
+      <span>${esc(t.text)}</span></label>
+      <button class="task-remove" data-index="${i}" title="Remove task" aria-label="Remove task: ${esc(t.text)}">×</button></li>`;
+  const indexed = b.tasks.map((t, i) => [t, i]);
+  const todo = indexed.filter(([t]) => !t.done);
+  const done = indexed.filter(([t]) => t.done);
+  const list = (items, empty) => items.length ? `<ul class="tasks">${items.map(([t, i]) => taskItem(t, i)).join('')}</ul>` : `<span class="muted">${empty}</span>`;
+
+  const c = state.commits[repo.name + '::' + b.name];
+  const commits = !c ? '<span class="muted">Loading…</span>'
+    : c.error ? `<span class="muted">${esc(c.error)}</span>`
+    : c.commits.length ? `<ul class="commits">${c.commits.map((x) => `<li><code>${esc(x.short)}</code><span class="msg" title="${esc(x.subject)}">${esc(x.subject)}</span><span class="muted">${esc(x.author)} · ${ago(x.date)}</span></li>`).join('')}</ul>`
+    : `<span class="muted">No commits on this branch yet.</span>`;
+
+  return `
+    <a class="back" href="#">← ${esc(repo.name)}</a>
+    <div class="d-head">
+      <h2>${esc(b.name)}</h2>${status}
+      ${b.name === repo.current ? '<span class="tag">checked out</span>' : ''}${b.stale ? '<span class="tag">stale</span>' : ''}
+    </div>
+    <div class="cards">
+      <div class="card"><div class="k">Progress</div><div class="v">${p.total ? `${p.done}/${p.total} <span class="muted">(${pct}%)</span>` : '<span class="muted">no tasks</span>'}</div>${p.total ? `<div class="bar" style="width:100%"><div style="width:${pct}%"></div></div>` : ''}</div>
+      <div class="card"><div class="k">vs ${esc(repo.base)}</div><div class="v">${b.noCommits ? '<span class="muted">no commits yet</span>' : `↑${b.ahead} <span class="muted">↓${b.behind}</span>`}</div></div>
+      <div class="card"><div class="k">Pull request</div><div class="v">${b.pr ? `<a href="${esc(b.pr.url)}" target="_blank">#${b.pr.id}</a> <span class="tag">${esc(b.pr.state.toLowerCase())}</span>` : '<span class="muted">—</span>'}</div></div>
+      <div class="card"><div class="k">Last commit</div><div class="v">${ago(b.lastCommit.date)}</div><div class="sub">${esc(b.lastCommit.author)}</div></div>
+    </div>
+    <div class="section"><h3>Note</h3>
+      <textarea class="note-input" rows="5" data-repo="${esc(repo.name)}" data-branch="${esc(b.name)}" placeholder="Write a note…">${esc(b.note)}</textarea>
+      <div class="note-actions">
+        <button class="note-save" data-repo="${esc(repo.name)}" data-branch="${esc(b.name)}">Save note</button>
+        <span class="muted">or Ctrl+Enter</span>
+        ${b.updated ? `<span class="spacer"></span><span class="muted">updated ${ago(b.updated)}</span>` : ''}
+      </div>
+    </div>
+    <div class="section"><h3>Tasks</h3>
+      <form class="task-add" id="task-add">
+        <input id="task-text" placeholder="Add a task…" aria-label="New task" autocomplete="off">
+        <button>Add</button>
+      </form>
+      ${state.taskError ? `<div class="task-error" role="alert">${esc(state.taskError)}</div>` : ''}
+      ${b.tasks.length ? `<div class="cols">
+        <div><h3>To do <span class="count tag">${todo.length}</span></h3>${list(todo, 'Nothing left 🎉')}</div>
+        <div><h3>Done <span class="count tag">${done.length}</span></h3>${list(done, 'Nothing done yet.')}</div>
+      </div>` : '<span class="muted">No tasks yet. Add the first one above.</span>'}
+    </div>
+    <div class="section"><h3>Commits not in ${esc(repo.base)}</h3>${commits}</div>`;
+}
+
+async function loadCommits(repo, branch) {
+  const key = repo + '::' + branch;
+  try {
+    const res = await fetch(`/api/commits?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}`);
+    const body = await res.json();
+    state.commits[key] = res.ok ? body : { error: body.error };
+  } catch (e) { state.commits[key] = { error: e.message }; }
+  render();
 }
 
 function render() {
+  if (!state.data) return;
   renderTabs();
-  const repo = state.data.repos.find((r) => r.name === state.tab);
-  document.getElementById('main').innerHTML = repo ? renderRepo(repo) : '<div class="empty">No repos configured. Edit ~/.branch-tracker/config.json</div>';
+  const main = document.getElementById('main');
+  const r = route();
+  const dRepo = r && state.data.repos.find((x) => x.name === r.repo);
+  const dBranch = dRepo && dRepo.branches.find((x) => x.name === r.branch);
+  if (dBranch) {
+    state.tab = dRepo.name;
+    renderTabs();
+    // Keep unsaved text (note, new task) and focus when the same branch is redrawn.
+    const same = main.dataset.detail === location.hash;
+    const drafts = same ? [...main.querySelectorAll('.note-input, #task-text')].filter((el) => el.value !== el.defaultValue).map((el) => [el.matches('.note-input') ? '.note-input' : '#task-text', el.value]) : [];
+    const focused = same && ['.note-input', '#task-text'].find((s) => document.activeElement?.matches(s));
+    const caret = focused ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+    main.innerHTML = renderDetail(dRepo, dBranch);
+    main.dataset.detail = location.hash;
+    drafts.forEach(([s, v]) => { main.querySelector(s).value = v; });
+    if (focused) { const el = main.querySelector(focused); el.focus({ preventScroll: true }); el.setSelectionRange(...caret); }
+    if (!(dRepo.name + '::' + dBranch.name in state.commits)) { state.commits[dRepo.name + '::' + dBranch.name] = null; loadCommits(dRepo.name, dBranch.name); }
+  } else {
+    delete main.dataset.detail;
+    if (r) main.innerHTML = `<a class="back" href="#">← Back</a><div class="empty">Branch not found: ${esc(r.branch)}</div>`;
+    const repo = state.data.repos.find((x) => x.name === state.tab);
+    if (!r) main.innerHTML = repo ? renderRepo(repo) : '<div class="empty">No repos configured. Edit ~/.branch-tracker/config.json</div>';
+  }
   document.getElementById('updated').textContent = 'updated ' + new Date(state.data.generatedAt).toLocaleTimeString();
 }
 
 document.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]');
-  if (tab) { state.tab = tab.dataset.tab; localStorage.setItem('bt.tab', state.tab); return render(); }
+  if (tab) {
+    state.tab = tab.dataset.tab; store.set('bt.tab', state.tab);
+    if (location.hash) return (location.hash = '');
+    return render();
+  }
   const chip = e.target.closest('[data-filter]');
-  if (chip) { state.filter = chip.dataset.filter; localStorage.setItem('bt.filter', state.filter); return render(); }
+  if (chip) { state.filter = chip.dataset.filter; store.set('bt.filter', state.filter); return render(); }
+  const save = e.target.closest('.note-save');
+  if (save) {
+    const ta = document.querySelector('textarea.note-input');
+    return saveStatus(save.dataset.repo, save.dataset.branch, { note: ta.value });
+  }
+  const remove = e.target.closest('.task-remove');
+  if (remove) { const index = Number(remove.dataset.index); return changeTask({ action: 'remove', index, text: taskAt(index).text }); }
   const row = e.target.closest('tr.row');
-  if (row) { const k = row.dataset.key; state.open.has(k) ? state.open.delete(k) : state.open.add(k); render(); }
+  if (row && !e.target.closest('a')) location.hash = row.dataset.href;
 });
-document.addEventListener('change', (e) => {
+document.addEventListener('change', async (e) => {
   if (e.target.matches('select.status')) saveStatus(e.target.dataset.repo, e.target.dataset.branch, { status: e.target.value });
+  if (e.target.matches('.task-toggle')) {
+    const index = Number(e.target.dataset.index);
+    changeTask({ action: 'toggle', index, text: taskAt(index).text, done: e.target.checked });
+  }
 });
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'task-add') return;
+  e.preventDefault();
+  const input = document.getElementById('task-text');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  const ok = await changeTask({ action: 'add', text });
+  const next = document.getElementById('task-text');
+  if (!next) return;
+  if (!ok && !next.value) next.value = text;
+  next.focus();
+});
+window.addEventListener('hashchange', () => { state.taskError = ''; if (!route()) state.commits = {}; render(); window.scrollTo(0, 0); });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches('.note-input')) saveStatus(e.target.dataset.repo, e.target.dataset.branch, { note: e.target.value });
+  // Plain Enter adds a new line; Ctrl/Cmd+Enter saves.
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.matches('.note-input')) {
+    e.preventDefault();
+    saveStatus(e.target.dataset.repo, e.target.dataset.branch, { note: e.target.value });
+  }
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'q') {
@@ -197,7 +366,7 @@ document.addEventListener('input', (e) => {
 });
 document.getElementById('refresh').onclick = () => load();
 document.getElementById('fetch').onclick = () => load(true);
-setInterval(() => document.visibilityState === 'visible' && load(), 30000);
+setInterval(() => document.visibilityState === 'visible' && !document.activeElement?.matches('input:not([type=checkbox]), textarea') && load(), 30000);
 load();
 </script>
 </body>

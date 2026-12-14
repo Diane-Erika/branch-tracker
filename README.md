@@ -21,6 +21,8 @@ Edit `~/.branch-tracker/config.json` (see `config.example.json`): add your repos
 
 A branch counts as merged if git shows it in `develop` **or** its PR is MERGED (this catches squash merges).
 
+Optional staging tracking, per repo in config: `"staging": { "branch": "staging", "tagPattern": "staging-*" }`. A branch whose commits are in `staging` becomes **Merged to staging**; once a matching tag on `staging` contains them it becomes **Deployed in staging**. Auto status only moves forward, never back. Squash merges into staging are not detected (the original commits never land there).
+
 ## Claude Code integration
 
 1. **Instructions**: append `claude/CLAUDE.snippet.md` to `~/.claude/CLAUDE.md`.
@@ -44,7 +46,7 @@ Any file Claude writes that matches `backendHandoffPatterns` (default: `docs/bac
 
 ```
 bt                          status + tasks for current branch
-bt status <status> [note]   new | in_progress | waiting_backend | blocked | in_review | done
+bt status <status> [note]   todo | in_progress | committed | waiting_backend | merged | merged_staging | deployed_staging | done | deployed
 bt note <text>
 bt task add <text> / done <n> / undo <n> / rm <n>
 bt path                     task file path
